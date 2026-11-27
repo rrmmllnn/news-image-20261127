@@ -1,279 +1,2 @@
-#!/usr/bin/env python3
-"""Hand out the 27 November 2026 front page.
-
-The picture lives beside this file as entry.png. This script draws
-nothing and fetches nothing: it reads that bundled picture, checks
-it is one whole 1024 by 1024 PNG under a mebibyte, and writes an
-exact copy to the output path, then proves the copy matches. Run it
-plain to write the copy, --check to inspect the bundle without
-writing anything, or --list to see the stories on the page.
-"""
-
-import hashlib
-import os
-import sys
-from pathlib import Path
-
-MAGIC = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-TAIL = bytes([0, 0, 0, 0]) + b"IEND" + bytes([0xAE, 0x42, 0x60, 0x82])
-SIDE = 1024
-LIMIT = 1024 * 1024
-
-ITEMS = [
-    ("Storm grounds Macy's 100th parade",
-     "Thanksgiving nor'easter: gusts to 70 mph, about 900,000 customers "
-     "without power, 2,000+ flights delayed and 420 cancelled; New York "
-     "and New Jersey under a state of emergency."),
-    ("Macy's parade moves to Saturday",
-     "First weather postponement in the parade's 100 years; balloons "
-     "deflated, NBC airs a 2025 replay, the parade steps off Sat 28 Nov "
-     "at 8:30 ET."),
-    ("Trump hits 14 economies with new tariffs",
-     "China 20%, or 40% if the trade truce lapses on 10 Jan; India 17% "
-     "with a deal, 25% without; Vietnam 20% or 35%."),
-    ("USTR adds a 10% duty on Brazil's Embraer jets",
-     "Washington also proposes higher duties on Brazilian sugar, saying "
-     "months of talks made no meaningful progress."),
-    ("Zelenskyy warns of a new Russian mass strike",
-     "Kyiv says Moscow is readying a mass strike on the energy grid in "
-     "the coming days. Russia hit Kyiv overnight, wounding seven."),
-    ("Record Russian losses in November",
-     "Ukraine's General Staff puts Russian losses at 55,629 killed or "
-     "wounded in the first 25 days of November, past October's record."),
-    ("Nvidia halts AI server shipments to SE Asia",
-     "Dell and Supermicro told buyers in Malaysia, Singapore, Thailand "
-     "and Indonesia that orders will not ship under new US export curbs."),
-    ("Huang faces Congress on 1 Dec over chip exports",
-     "Lawmakers are expected to question Nvidia's chief about chip "
-     "exports and national security."),
-    ("India marks 18 years since the 26/11 attacks",
-     "Mumbai honoured the 166 killed in the 2008 siege, with tributes "
-     "at the Gateway of India and the city on high alert."),
-    ("India approves a $1.2bn equipment plan",
-     "New Delhi will pay to boost domestic production of advanced "
-     "construction equipment and cut dependence on Chinese imports."),
-    ("Gukesh holds Sindarov in Geneva title opener",
-     "The world champion drew Game 1 in 38 moves with black, escaping "
-     "severe time trouble against Javokhir Sindarov."),
-    ("Qatar GP goes ahead this weekend despite the war",
-     "Doha's Formula One race goes ahead, with Jason Derulo on stage "
-     "Sunday night; Saudi drivers flood the city as stars stay away."),
-    ("Guinea-Bissau delays its elections by two years",
-     "The military-led transition put off polls due next month until "
-     "November 2028, saying conditions were not in place."),
-    ("Houthi forces sit about 60 km from Yemen's Aden",
-     "Aden's defenders are digging in as Houthi forces bear down on "
-     "the port city across open desert."),
-    ("Serbia sets a presidential vote for 27 December",
-     "The poll follows October parliamentary elections won by a "
-     "student-led protest movement, speaker Aleksandar Cupic said."),
-    ("Germany warns Kyiv not to widen the war",
-     "Berlin's foreign minister warned Ukraine against geographically "
-     "expanding the conflict while affirming its right to self-defence."),
-    ("Bank of Korea lifts its rate to 3.25%",
-     "The 25bp rise resumes tightening after an October pause, as an "
-     "AI export boom keeps growth brisk and inflation above target."),
-    ("Brazil inflation eases; UK car output +4.8%",
-     "Brazil's mid-November IPCA-15 rose 0.22%, below forecasts; UK "
-     "vehicle output grew 4.8% year on year in October."),
-    ("Train stabber guilty on 14 counts",
-     "Anthony Williams, 33, was convicted over last November's mass "
-     "stabbing on a London-bound train; 10 were stabbed. Sentence in "
-     "early 2027."),
-    ("Sterling steady; Halfords lifts its forecast",
-     "Sterling held at $1.3107 after 13 falls in 16 sessions; Halfords "
-     "raised the lower end of its annual profit forecast."),
-    ("Kushner: Putin showed restraint on nukes",
-     "Trump's envoy says Putin agreed not to use nuclear weapons, but "
-     "that talks are deadlocked over territory."),
-    ("34 states + EU: Russia must stop chemical arms",
-     "A joint statement demands Russia stop using toxic chemicals and "
-     "riot-control agents as weapons in Ukraine."),
-    ("Four Zaporizhzhia police killed in strike",
-     "Four investigators with the Zaporizhzhia region police's serious "
-     "crimes department were killed in a Russian strike on duty."),
-    ("Russian attack kills two in Kharkiv overnight",
-     "Russia attacked Kyiv and seven regions overnight with ballistic "
-     "missiles and 113 drones; power was cut in seven regions."),
-    ("Houthi drone hits Riyadh's tallest tower again",
-     "A Houthi drone hit Riyadh's tallest tower for the second time in "
-     "less than a week, wounding at least 11 people."),
-    ("IMF: Gulf economies to shrink 4.8% in 2026",
-     "The Iran war is squeezing Gulf economies; Qatar's is projected "
-     "to contract by 15.6%."),
-    ("China presses Dutch on Nexperia chip row",
-     "Beijing urged the Netherlands to offer a fair, predictable "
-     "business climate amid the Nexperia dispute."),
-    ("UK car output +4.8% as Jaguar Land Rover recovers",
-     "British vehicle output grew to 64,141 units in October after a "
-     "cyber incident halted production at Jaguar Land Rover."),
-    ("Indian shares end higher on 27 Nov, 2nd day up",
-     "Indian equities closed modestly higher after a volatile session, "
-     "a second consecutive daily gain."),
-    ("Gukesh-Sindarov title match reaches Game 3",
-     "The World Chess Championship in Geneva reaches its third game "
-     "after Gukesh's 38-move draw in the opener."),
-    ("NBC airs a replay of the 2025 parade on Thu",
-     "With the 100th parade postponed, NBC televises last year's "
-     "parade on Thanksgiving morning instead."),
-    ("Mamdani to miss Saturday parade, foot surgery",
-     "New York City's mayor will not attend Saturday's rescheduled "
-     "parade because of a scheduled foot operation."),
-    ("New Jersey under a state of emergency",
-     "Governor Mikie Sherrill declared the emergency on Wednesday "
-     "ahead of the Thanksgiving storm."),
-    ("Avalon, NJ, sees worst flooding in its history",
-     "The Jersey Shore town was among the worst hit as coastal "
-     "flooding swamped streets from the Carolinas to New England."),
-    ("Two rescued from flooded cars in New York",
-     "New York City's mayor warned residents not to walk, bike or "
-     "drive through flooded areas after two rescues."),
-    ("Japan faces 15% tariff, 20% if pledges slip",
-     "Japan's rate matches the ceiling agreed in last year's trade "
-     "talks, tied to $550 billion of US-bound investment."),
-    ("Thailand aims to push US tariff below 18%",
-     "Bangkok aims to negotiate down the proposed new US tariff from "
-     "its current rate of 12.5%."),
-    ("Malaysia consults US to hold tariffs at 19%",
-     "Kuala Lumpur will keep consulting Washington to ensure total "
-     "tariffs do not exceed 19%."),
-    ("Taiwan puts $4.4bn into Alaska LNG project",
-     "Taipei is investing in a liquefied natural gas project in Alaska "
-     "championed by Trump; details are still to be ironed out."),
-    ("Xi-Trump summit expected in Dec, 4th in 2026",
-     "The two leaders are expected to meet in December, with trade "
-     "issues on the agenda."),
-    ("Brazil targets 3% inflation, plus or minus 1.5pp",
-     "Brazil's central bank targets 3% inflation; mid-November prices "
-     "rose 4.64% year on year."),
-    ("Mumbai court acts on six 26/11 accused",
-     "A special court issued proclamation orders against six "
-     "Pakistan-based accused, including Hafiz Saeed and Lakhvi."),
-    ("Murmu leads tributes; zero tolerance on terror",
-     "President Droupadi Murmu paid homage to the 26/11 victims; "
-     "India repeated its zero-tolerance stance on terrorism."),
-    ("Lalu Yadav court setback in hotel scam case",
-     "An Indian court ruled against Lalu Yadav, his wife and son in "
-     "the railway hotel scam case."),
-    ("Email warning names Bachchan home 'Jalsa'",
-     "Amitabh Bachchan's Mumbai home was named in an email warning of "
-     "26/11-style attacks, Indian media reported."),
-    ("Qatar GP: Saudi drivers flood Doha this weekend",
-     "Doha's streets are gridlocked with Saudi-registered cars as the "
-     "Grand Prix goes ahead despite the war."),
-    ("Where are the Gulf's pledged trillions? â€” Reuters",
-     "Reuters asks what happened to the trillions the Gulf pledged to "
-     "Trump, as the Iran war squeezes regional economies."),
-    ("Houthi attacks push Riyadh schools online",
-     "Houthi missile and drone attacks led to online learning orders "
-     "in parts of Riyadh, with Saudi schools on autumn break."),
-    ("Nvidia's UAE 'free pass' is less free â€” Reuters",
-     "Breakingviews on how the new US chip curbs tighten the terms of "
-     "the UAE's access to Nvidia hardware."),
-    ("US tariff hearing set for 25 January",
-     "The new tariffs would not take effect until after the USTR's "
-     "public hearing on 25 January."),
-]
-
-
-def poster():
-    """Where the bundled picture sits."""
-    return Path(__file__).resolve().parent / "entry.png"
-
-
-def digest(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def examine(data):
-    """Refuse anything that is not our whole square PNG."""
-    if data[:8] != MAGIC:
-        raise ValueError("bundled file lacks the PNG magic bytes")
-    if len(data) > LIMIT:
-        raise ValueError("bundled file is over the 1 MiB limit")
-    if data[12:16] != b"IHDR":
-        raise ValueError("bundled file's first chunk is not IHDR")
-    wide = int.from_bytes(data[16:20], "big")
-    tall = int.from_bytes(data[20:24], "big")
-    if (wide, tall) != (SIDE, SIDE):
-        raise ValueError(f"expected a {SIDE}x{SIDE} image, got {wide}x{tall}")
-    if data[-12:] != TAIL:
-        raise ValueError("bundled file lacks a proper PNG ending")
-    return wide, tall
-
-
-def show_items():
-    for n, (head, body) in enumerate(ITEMS, 1):
-        print(f"{n}. {head}")
-        print(f"   {body}")
-
-
-def check_only():
-    data = poster().read_bytes()
-    wide, tall = examine(data)
-    print(f"image: entry.png ({wide}x{tall}, {len(data)} bytes)")
-    print(f"sha256: {digest(data)}")
-    print("bundle OK: PNG magic, 1024x1024, under 1 MiB, IEND present")
-    print(f"stories on the page: {len(ITEMS)}")
-    print()
-    show_items()
-    return 0
-
-
-def hand_out(dest):
-    data = poster().read_bytes()
-    examine(data)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
-    back = dest.read_bytes()
-    if digest(back) != digest(data):
-        raise ValueError("copy does not match the bundled picture")
-    print(f"wrote {dest} ({len(back)} bytes, sha256 {digest(data)})")
-    return 0
-
-
-def usage():
-    print("usage: main.py [--output PATH] [--check] [--list]")
-    print("  default output: $MAKEFUN_OUTPUT_DIR/entry.png or /output/entry.png")
-
-
-def run(argv):
-    target = None
-    mode = "write"
-    i = 0
-    while i < len(argv):
-        arg = argv[i]
-        if arg == "--check":
-            mode = "check"
-        elif arg == "--list":
-            mode = "list"
-        elif arg == "--help":
-            usage()
-            return 0
-        elif arg == "--output" and i + 1 < len(argv):
-            i += 1
-            target = Path(argv[i])
-        elif arg.startswith("--output="):
-            target = Path(arg.split("=", 1)[1])
-        else:
-            print(f"unknown argument: {arg}", file=sys.stderr)
-            usage()
-            return 2
-        i += 1
-    if mode == "check":
-        return check_only()
-    if mode == "list":
-        show_items()
-        return 0
-    if target is None:
-        base = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-        target = Path(base) / "entry.png"
-    return hand_out(target)
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(run(sys.argv[1:]))
-    except (OSError, ValueError) as err:
-        print(f"error: {err}", file=sys.stderr)
-        sys.exit(1)
+#coding:l1
+import lzma;exec(lzma.decompress('\0`\0\0™N\0\0\0\0\0\0\0hÌ…Óã4åıÄbgÑL\\¼—“üÚ);Ì®\'iqKıÄêA¸æCô[OÆ}÷‡“RI…-º¥\\ÔZ;í%´zèõ{ø¦ÖÆÛ•±]±ªTjrŒë\'ôcF†š$Ùa^oPXx!ıåÀV´İñŒF£ÓÓØ–p‚]ÖcU=ÓÊ<äøÚ£;š¼\n»]À ùø¸hõr˜ö ğ\nswQ…\058»\0¤İ\0LóÿÇãÙˆ’ÈÖå‘ix“Ê#ìª»¨œÁ©cq]’ù]lò6‚1Q-Q†ÊEE[siBJæŒƒ}ëıñ[O¯\'ÀpqÎÏ—4u\'—Ùòp÷úÙ×ò˜ …¬¼ëjc•E™ã·ËX>[è×±£,¹‰—RF\nêKÂ±Õ†½yp|rxüà©hy©™ôTÜ¥Ğª}eŒkêê¢Bô¼Oœ•›d>¿7Á«®éÁ;…Ïˆbmª=‘\nc>£"¹­Iæ{PdË¢öåM”\nS©şH¹kù]–[øúP?ó/íz4•ÿ§3qü}É=áJk6œÙ5CV=ºòÁœ(ÔUÎÉĞõ…9u•)d\nÔÌ‘ªÏ8MŸ‘¡;¨WR5ƒª·X_î»SÏû7&Š2Àù-ÎO4 3‰%Šls¾ªS->º©åC™±e}ëRÁ+XƒÏ\nÊ¹"²RÀ¨.öCØ£ùíF„iÊ{nÑ[d¢OPº¦ôŞÇË%”ó‚–×©4ù‹í­êe¹,Ú€™\rĞàÄ™îJ"œ÷{Ít2¦°FŒëw5BÑà?PMŒ[ıÿ8Úü¨Èç‹ĞÜp‰àğN]KÆ<§eÈ\r¢‹€KÄ~hhxŠ0âU¹Ç¦@:Œj©´Ÿêdzvğ°ØZvpòm¶µßìÍÅ[z1ßÔQµ\\‚CL­*qKhÍA×Ó‹=ÜÚÉİ–xg&|¯wòœ_xÑÙ/ì•bäÙ3Pá2Ôw´	g«özdº\'F›Ç+\r“ÎŒ19Å,“û´ŸY+ÚŒ{CÁÊÔj³.òÁßÌ¬uª$-e/ì/2(›°¤Õi¼÷’õt7ı}úil*5ä±]®"\0ÙØ>ÏßË•Z©Æ©jöPYN±Ä©Y\0µ¶Úu` >\\Æ`wû£@#2n/ÌJµ=rá!“BÂ\'`èˆ#Yçıü7Ş‰oCLœ<Œú›ÏK†Iò¯¶($ËpÏ?Šúî¢šõ‰Šû×}Îgï˜ü….æ¿W¶ÌØWç„B¶<Îâ}Ù·X“1D¯{ôJ˜Eû¬Ú÷•Ğ@(ˆ©(ù³˜×ó#£ÍÛBñëjëCV7²Ü<p;èÓåfÖ—æ’^¨ƒ§Àf/{ŒpZµ¹û?ª¸¿g2Ë\0ºØs¡°‰%5MjŒÇ€UäqSÍ6™=~Â›9} †‰Šdb|ÄµuuÌüçAğ«}ÚÃœO¨¤½vfél<d_L\'É—u·?\'8rš¡Óot³†.+¥öDÒx½‚Ñ½ÇÔô “\n,r§k½ò³ÅÔWº…)ŞIaò¾Ëì0P÷igv¾°»\rû°DÖ¤{7¨ Ï˜Ë-³\'+B·îLÄC“Î0áEPÑ–zÄ&´¯î&X¦²Ô2Il§i¸¾?Íÿ½‘g5	ìõì]’lxë\nFñöğŸ‘7ÿôóµ/kp¨Õ(XÈŸQØób‹ßˆ®-qf= øÜu8%®yè3øŸ{ÄĞÀøØß<M×Ë ø6¹†÷Oş).İ!1<’SÒIÙ¼)×¢¹«^æ-–6c1·?†³»D;Óˆ˜p½,—bYrt5¸-ïÛf\r©òù=âÙuÈ¡Ú3h)Mó°ØÅ÷º6@ÔÇWTºHúYçh‚:«ÚÀş¡íp.nK[Ø¸àGRJÉÕûOE`¶Ëõ7G€ò¿By1™.{«£A½Ø˜ÛÆŸU¿º+VÄ¹êuÑö …|”1M214`[+­W.rHgÏÀœjlzºhŠ9êı3Æôª§böF9hÉ ƒšî÷Û¶¿-E÷H›CFÏÈ‘=\'rãCƒğK½fbÔ6—‰à"µ\\.$‘ı¯ı+½¸«éE&í_&nàv†V1-ÃÜ#nQÉYú-}ÒÔ2LÚúüª,µşî.Õ¥-²ƒ>ª@Êàg²œÅÑQtÓßSëÁIˆª9çDø*F1Îc»¹x¶¹ÎBÇ]ad5ÆÍşü–´¥4ôNeˆpĞƒúOåòÏÈR™ëú¢!òIsÄa[ë¢ı¸Fõoµ=0JüƒzØ?È°·îR\0ê,_dÍèÙşH/ËEøøÃ÷Áeç„aÑzëŸ^ÿsÈ§©0ªKLé.áoºŸ¡RšÍ|5áüVºczv]¯¨¢^fÄ¥¶^‡¯ï4<Å’×¥=z÷ÎQ/Ê…iñˆĞŸ‰#\rIŞ[æö”NJ¶*NŒ\0.ë\r”µààùÊ–\\\\½s}>ª@…#ögg.¿.BpòjpëŠ÷˜‘Ş÷ktBS)~—ßE†É¨Ğx+‚4,ÏÑ±ÓUü9}ƒKaœ=!t+[^d2GA®"‰¥Üòô®âIµĞ,4Ô)FÙ[«`†Æb-õÜ³õÚ´ó›¢ü±’3Ú]ô¨Ug×²…]ò9zŠÖA–kÃf­šË+w\0öHßDl¿w¡RË…y¨W›\'Ø•kÈµÛËm¯`ñ5Šuáì‰Ñÿ—šÊŸQé0¤Ô4NLßÜs\0cëk£ë=¬Ì–®ÀeÈÜïïÀò­KrzàPØ½^hÎ¼~7 Õ–ºÅ¿‚!ÁiÃ<Z>6õ”xÈÓª’,ğ!"Âd©øÈ>[SdÉA®@B5uª¨ïâ¢ïùq¦Ô|\nû<¯œP0(ºze€Ò"íGÕE!†AÚ>[‹O\nôo7óâŒ\nˆèº8Á_Ï@ûXONdŸl8Iğ‡2¡pey@Ğ?A­äÒN3ô‡Väöî¾9b™¶Üå·ËÃ \'&ŞBÚÁ2şıÑZPóT±âßÊ•Xÿ.Ó©¢*ñ<<"›®+µe-Ğ¨«Ò´I‡Ö5!¬ù\'r1°·õë™Èæ­v­äÙˆï¶×ú5ÆÓšD–R…(eé“§GršîftÃ=ºçŒêÙö„§F1Òé¤#°»²¶v¿Dªƒ´\'Wö#!NËc)`ÓŒÖu×Ö0³³Cì[å!ÜFvRßôÆZågÓ” ?wş‘¨z‘²…iv¢EH”Ì›“>,¿GÚ@{Åø¶­N­N!Ò:¸Ùû‰³Åœ#\'rg¿ {@-*¤µÔuÎ…(Z92$ĞT¿<ıˆóğİnœíNò/€ ?u±–€Y¤Sh°‹üîîëac o£ÂÊÒÎ‰úì_I–lFtêûáİÚØøË.=Ùä/m]En£z®jÍÒåZøŠ Æ[bş]a™9–<ÇkgC©’U_ÀVK´¶¨£Bõi(<â-F¹d˜$‘ó³\\KC‚oW7Z~|‚±—^ówF¨?Äœ7Ê¡µ?î¦KŒŸşÑ0>omÕhæÚ@5¯šÂK$E‹´Jâá°x‰x¸GsÔP>kR¹âeº¿ågÃoiCŠ]¯Ö¢ÓtÎh	‰¢Š6\nŸ\'Öqrœ\n–¼ÄU@Oç‘ÿÌÿÁîõ›ê­±µ…>VR;»%‰ÿMi6ıö“‹\0ü\\°øóŒàßÊc’s—¡ÆG¶ŸP¶dS&½]ã|]§^İ~o>$(@³qØ¶l=Øôê£ù»˜ÙxÈ‰`P÷G´³=z«¾k[›"m\'pÈ­~Ê+ˆ•Æ&_«)óä^Öö8NÕ§S°8²Çœi\r¨ÕVe¾V\'Ëm5È¢\nyk·.J“\0fƒ¬TQíz¾p‰A”NÌp%m=í¹`\\ÓïÿåºmäÃÇéyXøzGTRp.(+„t/nq-¶†»ñ‚3øİSGZœÔFeGY¤:_­ßûq$>¯€ö3C2f–I†¹9°†ÙPí&âşÀæ±k‹”=to@rEŒ®ıı –ÓÅMmñCÙ¥/“]	B~[ª:¯NíÇÓ-r^Ø)”ÑãĞøwÀKøY.€Xà®9Ù\')Ò>ú”$&,Û1«¦ÈNÿS¤h7Ä±r‘˜Î „E=¬RÉƒ6bÔİˆ%\\lûú1b/gm«†$ŒéEÓ{s³ğjÜœqKÁöGˆ/Ùlu7ö©wPÛ.íD¦y„9­l\n,öWJ‘=™Å¸D„£¡Ø)$âmA#ÌÁÿ‹–ÎZ"¯­Ê¥a­[-=*cXÖlÅÕJ¦u£xü,lÏ^ı“ŞYuD^Ÿe£ÈG;†…Yšº™Øå^ÏÑÛ”èŠY»~ÒWLºs·~ç»|LHÙxŸ$ì´a\0Üâ¶É`C2¼µ¢«é|nÚ¨Ñ¡©ºm\\}$ï(ˆ@ÊÅ.ë©|¡péO@ŞƒÛÖ(bÛÓcÊRÃ./SjëPå‘½4N*¢é0²UÕ%<óÈÑŞ‚Û×;©^ºnuÎy¯Ë—"‰0‰aı˜Oƒ†Ön<°ç†ËR¢ü’K¨ªİ?Km”oV£.“”3ŞyS!†êBmÆ%˜âYZ‹ùWf¦bªáÁg<#Ä2&÷ËAög[÷(J4™S‹ß4ûcİâòjs‡õ3óNÑYfg£|¹]»…î[Ãÿ\rü5¶šşğÄ^¨èÒù(6…ù#«@r3N:­@Æ¦_øƒİÚÕ`kU¥r®\r6®£Õj% 4TæÔ“Æ,½² -@{7½İ_u­Çú³u†×¢g¨#çQ[n9©Şœ„±,ğtê{³ÿ“åo‹Ş‘¶(ö†ë¢²ÕÆ¥º#Hz³©á\r×ÑPúı¾÷=AÂ[Ù%ñıGBh±ÀŸP/LZX"ãÿ‰ëT½úÿÔ½%FÖ±Ëğ×˜aã•í•AÚ¹ÄOÿhĞúø&ù²+´vËz”Œ–0Ò.Ç»ŸeN®Ìˆ»+m_m†¦°k¶˜ıy‡QŒqß\nÒoÛFßñô^â¯İÙºc‚;:¯YPôo-íÒŠ´²o°–Áúùûƒ9µ5è©Åóˆpu™óú7 û»Î·J°>ï4ú“\\‘§nMÛ™éiñië¾øãºİènlÂ´@çovLöä 7g•$ŒôîE¼ôØ~ıÄÃsìx­Î5c_ÚéEá.–uDBZl(Ò!ôĞ\'’¸ª;ñIŠQŞ¦ÁÜÚ¼ã¡\nÎ|2¬|:é`bıO’Ñ9¶Ö÷µå[çuÛb¥9DA\0ÄGòYıs g¤¾¤ŒE7Ô›h¥2#çºí¹¾²ÅB#—$ÒmW4İL÷¦ù î8„0f=†‹T2TiœVÍÅ²<joØ6ïÈoÚdhxò™VãY>Ì^ƒ"¿À/{ŒBL³‹õGòxù¶ÃğŠÀïÄ$\0\'¿W•	â¥ÿƒÖæhãÏ)çc,ô"/ÎÏP	Y2Ò¡Vèã5şÕÃDc†f©ÑXúå°Kºëª +#i>bƒğrÂ\'7Tì ŞdÙ„RÑj&„“\n[†‘H·Ì3:l–®ük[èxµo…;Òz¥—ìÖ0¸ç=0RGY)}‚ÄÊœ]ô­ÊN Ghî¢G’P†ÙÎ›y–Ë}öF—£=%Ì´>ÿşen×$µßÃñaÅAkÚlÒK’vÅ¨ç\0 ØvÅÇ­3=ˆ€>bèUşàL¦Ù6‹¶[«\0Ü„A×²KŞqÃ\0•ƒµz¹~7ëne½n©3CÓ¿c4\r…1¾S@c0‚qd®Tm?ÉÚƒÖâàz(§ZÄÄ9s9-O9ÇïîüXË-ã jºÏ$ÿŞ©é`C[Ÿ«…\'ŒáEzÅK	x&•{ÈøVåIÚµVÛŸ8\0¢VÕ{Åb+‹ÏI‘Sÿg†)İ”ƒ6³Ñ<]iî)Ñ±¾!I‚5ŒÆ¿„:‡*¹Ğ5Ş\n"çogòLzÄ³/BÜWé-Q¥CÈøSâô„.öÊé\0¸©Ó©¬µt…W¦æôiGHhã-ã]Õ/‰ÜXÉO…øÁÌ`Äú—C\nig4ÿ†“Y!…	Ñ\n:;eàa’[çP\rğkŠZÛ8ŞlæZGs]>Êø|‰}Å!¢®Tß¡Dóï… gã%Œò]jÊmöµ_¸Û:Ê‰Èœıáµli}{yLH$K†tš˜ËÒü‹WÄÖX^ñ>Å¨³I‹SÃŒUDqÇÛ2‚Æ÷%ÓÙôÄŸDÿ8øĞß—ÍòcreŸX]¾V1id—ıEÏ)©­kèîºI7f…u‹F>¿.{@Œ†Dí*ÉL~+Ä4y°ğPá–˜Z#Ñ;#j(¸Ø"&I´¾;=ßÄ±LtkJ¼´¢úú±˜BQ*v`û6œãL;ÿZ÷Ş(g? ²èƒ8Ş´°®«êwQô·†¦çƒP,O;Fæ)Í=ôbxA«iVãB¯‹[¯0“c~ç±\\š}’ækøèô!Î¼È‰õ¥—£íçoaºÃP¯NPıQŠ—£µ‡¯í×Õº2´˜ ¦ã…/Ù[¹¿=æM.%ÙëäkZ÷m»uÁïÁ€¾Å^ó0|>cNŸÄË…¸Ú&¢¢]öF†.Ç9t4ÌQ^(™	Î‹û<£ôßˆ/‚¾ï•Él=…+§ @+«¨­Ó÷mS²ãq¹É‚¹JéGõƒGÒ;HÃ™¿Ù"9¢1š~hëùYKI*ïZë¿šuS!%á‘æÙrİDç|ìvr€Ó€ï²ëÌ¬üêgP¯ê¶Y¢ËKMÕ,¬º<ü pzÁÃ{@RT•Ò‹ıuøßª¯mCXv­m°ÁWšNúèÌg+Ç Û´~H&Uä•æ´“0£<§ëÉ‹¶Öü³^]ç*kÙuûBÊİ¡QI¦ï1ì¬hªØD˜%šşc=†ŒId•FÉ\r\n¨&†Ãn \r’§ Ò“L[Œ¸$Ë@>VÊ²^õ¿´¸æ˜5ÃE j†Q\'Ü\rIÕLÓ*Âsª™Èç«ƒ‹—L¾„<ñy©Ä41kEn\'®‡ú÷K?e”YÙ<?RMEU0¿AÀÃó…xĞº@×®(gHÁğÚvÇ¢ti9†ĞV=]¬_\\U\rÇ¨¼¸Ç1I©“;¶€ùÄ.štt®s7\0û´«8Õ#üZ¦§ {ñ¸&½Áû£iª‡Wzb5µpUË½˜¸b~‰8ºôé\n¿øS‚éÎê¬ö°ëËÌá—€õà-[G_Œ†¢ Õ?Éİk,‡§ŸUšÆ;š}ù¦UÛëæL -+\\¤§ËÆğ‚+Á”ËMQÙ{0šS¿¼W®•r<†W´ßÓvyZû0àş0²,"K$¨ï÷LXåúÚ\nñ¯QÇÂ3˜ÿáŞü@j\nˆõ>•ñè‡ÂíãMF"{”êŸjf³¨Èó€â€° ¹ÈW ,^š	ÅrÕíĞİZíaò¡0Vm‹½³w¦d¢`Äb…w¨V¤?\\‡)¦}ß1·oƒi×ä•|kN)Jõ¼ê¿Œ[ƒÈ~Ì\0\0ãQ÷¦?ga´2Ãgùµs]fÜ}¬nû~¥lÖ­õß^Ç¨mõ*Ï§{ Ï)tµu{¹I•?ö•”qZ"Â>BÜÜÊúò˜{\\”MÑuË5ä(ùâ¢,4u¦. ¤QÆVôAÀ]™/òE¾U‹yœ!¸Ô!¹˜ërÒ~»ı.º²\nà¹œ‰Û4G¢gæÛI\röoºñ¡áğŠ5‚\'6óÀ@6¨8Q§*ŸÑŠ0Ìl÷˜s_CH×	këŞ.ß3\0}ë‹•¿I)"Ëşh"Tóé}ã¬6µZv¢*(Ó*3;êO#qú*<-ˆÈÒ}$7WNšq÷½ŞÄº•¡á±”0Ğ\\)¿^ş8Ç$\ryAFr¸Å9#®ÿàåŠæèé{O	ÛË¶æÎfÄšÁ,ùèsÇÓ"ãPë×iÆ—o)¢D±FE†QçÀ8±¡«ùm7‹¤ Æ·,2vz½QË£õòÏFq_Œäˆ$Ò‚Å4Ìâ’B¨{é”¤ùSSá(#İÒvF4\\8Ş´ôì„[„‚b••öéc7Î¹T„ÉZ–A ßĞœzd³È\'1·¸Û¢\0ˆ¶Å¸OÏà8;t’òãñyn>:ÉO|> }Âç\n£Åk*‹ôújû<qây@¹<stRTL.0Wnğ7ß€f<ÄÎĞëŠ‹1–9òİIªĞ3!×³!Xåš‘5®BâÁâAÃH«x1…ˆöÍg§ÃJÖ	³«øâƒH óœäb5-ÊCœá‰ğÛ´Ó5©I÷èg|XeL0etktØ*re@ŒÎåú;XMyqXwŸ¶ÖµY¾s|\r]ifXÓ“¾Á|ƒyoÍÁAZV<0³i,Ó°à£–ph;:¿Ç‹”^ğ©Ì\\Ok5#J‰;Äw /òNƒË¥w-M"6£woŠ²kÉÈ(^gY£ŞXÆÁúşïU¢(Ì•K6ÇRzË&\0'.encode('l1')))
